@@ -40,10 +40,18 @@ html, body { width: 100%; height: 100%; overflow: hidden; background: #000; colo
 #night { background: #000; z-index: 2; }
 #nightTime { position: absolute; top: 50%; width: 100%; text-align: center; color: #b4b4b4;
   transform: translateY(-50%); font-size: 30vw; font-weight: 100; font-variant-numeric: tabular-nums; }
-#setup { background: #121212; z-index: 3; text-align: center; padding: 18vh 40px 0; font-size: 22px; }
+#setup { background: #121212; z-index: 5; text-align: center; padding: 18vh 40px 0; font-size: 22px; }
 input, button { font: inherit; border: 0; border-radius: 12px; padding: 14px; margin-top: 20px; }
 input { width: 100%; background: #222; color: #eee; -webkit-user-select: text; }
 button { background: #333; color: #eee; min-width: 120px; }
+#lightsButton { position: fixed; right: 24px; top: 20px; margin: 0; z-index: 3;
+  background: rgba(40,40,40,.85); font-size: 22px; min-width: 140px; }
+#lightsButton.dim { opacity: .35; }
+#panel { position: fixed; right: 24px; top: 90px; width: 320px; padding: 4px 20px 20px; z-index: 4;
+  border-radius: 16px; background: #161616; text-align: center; }
+#panel button, #panel input { display: block; width: 100%; font-size: 24px; margin-top: 16px; }
+#panel #business { background: #4a1414; }
+#panel p { margin-top: 12px; font-size: 18px; color: #bdb8ae; }
 </style>
 </head>
 <body>
@@ -58,6 +66,19 @@ button { background: #333; color: #eee; min-width: 120px; }
   <div id="source">Weather: Open-Meteo.com</div>
 </div>
 <div class="full" id="night" hidden><div id="nightTime"></div></div>
+<button id="lightsButton" type="button" hidden>&#128161; Lights</button>
+<div id="panel" hidden>
+  <form id="pinForm" hidden>
+    <input id="pin" type="password" pattern="[0-9]*" inputmode="numeric" autocomplete="off" placeholder="PIN">
+    <button type="submit">Save PIN</button>
+  </form>
+  <div id="choices">
+    <button id="toggle" type="button">Lights on/off</button>
+    <button id="business" type="button">Business Time</button>
+  </div>
+  <p id="result"></p>
+  <button id="close" type="button">Close</button>
+</div>
 <form class="full" id="setup" hidden>
   <p>Paste your Google script web address</p>
   <input id="address" type="url" autocomplete="off" autocapitalize="off">
@@ -214,10 +235,50 @@ button { background: #333; color: #eee; min-width: 120px; }
     $("bins").textContent = text;
   }
 
+  // Lights
+  var closing;
+  function closeSoon() {
+    clearTimeout(closing);
+    closing = setTimeout(function () { $("panel").hidden = true; }, 20000);
+  }
+
+  function openPanel() {
+    var known = Boolean(read("pin"));
+    $("pinForm").hidden = known;
+    $("choices").hidden = !known;
+    $("result").textContent = "";
+    $("panel").hidden = false;
+    closeSoon();
+  }
+
+  function press(action) {
+    closeSoon();
+    $("result").textContent = "Working";
+    fetch(address, { method: "POST", body: JSON.stringify({ pin: read("pin"), action: action }) })
+      .then(function (r) { return r.json(); }).then(function (data) {
+        if (data.badPin) { write("pin", ""); openPanel(); }
+        $("result").textContent = data.done || data.error || "Something went wrong";
+      }).catch(function () { $("result").textContent = "Cannot reach your Google script"; });
+  }
+
+  $("lightsButton").onclick = function () {
+    if ($("panel").hidden) { openPanel(); } else { $("panel").hidden = true; }
+  };
+  $("close").onclick = function () { $("panel").hidden = true; };
+  $("toggle").onclick = function () { press("toggle"); };
+  $("business").onclick = function () { press("business"); };
+  $("pinForm").onsubmit = function (event) {
+    event.preventDefault();
+    write("pin", $("pin").value.trim());
+    $("pin").value = "";
+    openPanel();
+  };
+
   function load() {
     if (!address) { return; }
     lastLoad = Date.now();
     fetch(address).then(function (r) { return r.json(); }).then(function (data) {
+      $("lightsButton").hidden = !data.lights;
       events = data.events || null;
       showAgenda();
       if (!data.photos || !data.photos.length) {
@@ -241,6 +302,7 @@ button { background: #333; color: #eee; min-width: 120px; }
     $("date").textContent = now.toLocaleDateString("en-GB",
       { weekday: "long", day: "numeric", month: "long" });
     $("night").hidden = !isNight(now);
+    $("lightsButton").className = isNight(now) ? "dim" : "";
     showBins(now);
     if (Date.now() - lastLoad > 15 * 60000) { load(); }
     if (Date.now() - lastWeather > 30 * 60000) { loadWeather(); }
