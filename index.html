@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Frame">
+<title>Frame</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: #d8d4cc;
+  font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; -webkit-user-select: none; }
+[hidden] { display: none !important; }
+.full, .photo { position: fixed; top: 0; right: 0; bottom: 0; left: 0; }
+.photo { background: center / contain no-repeat; opacity: 0; transition: opacity 2s; }
+.shown { opacity: 1; }
+#corner { position: fixed; left: 24px; bottom: 20px; padding: 12px 20px; border-radius: 16px;
+  background: rgba(0,0,0,.5); }
+#time { font-size: 64px; font-weight: 200; }
+#date { font-size: 20px; color: #bdb8ae; }
+#message { position: fixed; top: 45%; width: 100%; text-align: center; color: #888; font-size: 22px; }
+#night { background: #000; z-index: 2; }
+#nightTime { position: absolute; top: 50%; width: 100%; text-align: center; color: #b4b4b4;
+  transform: translateY(-50%); font-size: 30vw; font-weight: 100; font-variant-numeric: tabular-nums; }
+#setup { background: #121212; z-index: 3; text-align: center; padding: 18vh 40px 0; font-size: 22px; }
+input, button { font: inherit; border: 0; border-radius: 12px; padding: 14px; margin-top: 20px; }
+input { width: 100%; background: #222; color: #eee; -webkit-user-select: text; }
+button { background: #333; color: #eee; min-width: 120px; }
+</style>
+</head>
+<body>
+<div class="photo" id="a"></div>
+<div class="photo" id="b"></div>
+<div id="message">Loading photos</div>
+<div id="corner"><div id="time"></div><div id="date"></div></div>
+<div class="full" id="night" hidden><div id="nightTime"></div></div>
+<form class="full" id="setup" hidden>
+  <p>Paste your Google script web address</p>
+  <input id="address" type="url" autocomplete="off" autocapitalize="off">
+  <button type="submit">Save</button>
+</form>
+<script>
+(function () {
+  "use strict";
+  // Change these if you like.
+  var NIGHT_STARTS = "21:00", NIGHT_ENDS = "08:30", SECONDS_PER_PHOTO = 45;
+
+  function $(id) { return document.getElementById(id); }
+  function read(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+  function write(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+  function pad(n) { return (n < 10 ? "0" : "") + n; }
+  function minutes(t) { var p = t.split(":"); return p[0] * 60 + Number(p[1]); }
+
+  var address = read("address"), photos = [], queue = [], front = 0, lastPhoto = 0, lastLoad = 0;
+  try { photos = JSON.parse(read("photos")) || []; } catch (e) {}
+
+  function isNight(now) {
+    var t = now.getHours() * 60 + now.getMinutes();
+    var from = minutes(NIGHT_STARTS), to = minutes(NIGHT_ENDS);
+    return from < to ? t >= from && t < to : t >= from || t < to;
+  }
+
+  function nextPhoto() {
+    if (!photos.length) { return; }
+    if (!queue.length) {
+      queue = photos.slice().sort(function () { return Math.random() - 0.5; });
+    }
+    lastPhoto = Date.now();
+    var url = queue.pop() + "=w2048-h2048-rj", picture = new Image();
+    picture.onload = function () {
+      front = 1 - front;
+      var layers = [$("a"), $("b")];
+      layers[front].style.backgroundImage = "url(\"" + url + "\")";
+      layers[front].classList.add("shown");
+      layers[1 - front].classList.remove("shown");
+      $("message").hidden = true;
+    };
+    picture.src = url;
+  }
+
+  function load() {
+    if (!address) { return; }
+    lastLoad = Date.now();
+    fetch(address).then(function (r) { return r.json(); }).then(function (data) {
+      if (!data.photos || !data.photos.length) {
+        $("message").textContent = "No photos found. Check the album link in the script.";
+        return;
+      }
+      var first = !photos.length;
+      photos = data.photos;
+      queue = [];
+      write("photos", JSON.stringify(photos));
+      if (first) { nextPhoto(); }
+    }).catch(function () {
+      $("message").textContent = "Cannot reach your Google script. Hold the screen to change the address.";
+    });
+  }
+
+  function tick() {
+    var now = new Date(), clock = pad(now.getHours()) + ":" + pad(now.getMinutes());
+    $("time").textContent = clock;
+    $("nightTime").textContent = clock;
+    $("date").textContent = now.toLocaleDateString("en-GB",
+      { weekday: "long", day: "numeric", month: "long" });
+    $("night").hidden = !isNight(now);
+    if (Date.now() - lastLoad > 15 * 60000) { load(); }
+    if (!isNight(now) && Date.now() - lastPhoto > SECONDS_PER_PHOTO * 1000) { nextPhoto(); }
+  }
+
+  // Press and hold for 3 seconds to change the address.
+  var hold;
+  function showSetup() { $("address").value = address || ""; $("setup").hidden = false; }
+  document.addEventListener("touchstart", function () { hold = setTimeout(showSetup, 3000); });
+  document.addEventListener("touchend", function () { clearTimeout(hold); });
+  $("setup").onsubmit = function (event) {
+    event.preventDefault();
+    var value = $("address").value.trim();
+    if (value.indexOf("https://script.google.com/") !== 0) { return; }
+    address = value;
+    write("address", value);
+    $("setup").hidden = true;
+    $("message").hidden = false;
+    $("message").textContent = "Loading photos";
+    photos = [];
+    queue = [];
+    load();
+  };
+
+  if (!address) { showSetup(); }
+  tick();
+  setInterval(tick, 1000);
+}());
+</script>
+</body>
+</html>
